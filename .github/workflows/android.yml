@@ -1,0 +1,86 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'DREAD-Godot-*-Source.zip'
+      - '**.gd'
+      - '**.tscn'
+      - 'assets/**'
+      - 'project.godot'
+      - 'export_presets.cfg'
+      - '.github/workflows/android.yml'
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GODOT_VERSION: 4.8-stable
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract pilot source (when using archive)
+        run: |
+          if [ ! -f project.godot ]; then
+            archive=$(ls -1v DREAD-Godot-*-Source.zip | tail -n 1)
+            unzip -q "$archive" -x '.github/*'
+          fi
+          test -s project.godot
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install official Godot and templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION"
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64
+          sudo ln -sf /tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
+          curl -fL --retry 3 "$base/Godot_v${GODOT_VERSION}_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/templates.zip -d /tmp/godot-templates
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv /tmp/godot-templates/templates "$HOME/.local/share/godot/export_templates/4.8.stable"
+          godot --version
+      - name: Set up Android and debug signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.1.0"
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -validity 10000
+          fi
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$sdk"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          SETTINGS
+      - name: Import project and run native smoke test
+        run: |
+          godot --headless --editor --path . --import --quit
+          godot --headless --path . --script res://tests/smoke.gd
+      - name: Export signed debug APK
+        run: |
+          mkdir -p build
+          godot --headless --path . --export-debug Android build/DREAD-Night-Shift.apk
+          test -s build/DREAD-Night-Shift.apk
+          "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/36.1.0/apksigner" verify --verbose build/DREAD-Night-Shift.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DREAD-Android-pilot
+          path: build/DREAD-Night-Shift.apk
+          if-no-files-found: error
+          retention-days: 5

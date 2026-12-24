@@ -98,3 +98,21 @@ jobs:
           path: build/DREAD-Night-Shift.apk
           if-no-files-found: error
           retention-days: 5
+
+      - name: Capture corridor render (optional)
+        if: ${{ hashFiles('tests/capture.gd') != '' }}
+        continue-on-error: true
+        run: |
+          mkdir -p build
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y xvfb mesa-vulkan-drivers
+          fi
+          timeout 100s xvfb-run -a godot --path . --audio-driver Dummy --rendering-method mobile --resolution 1280x720 --script res://tests/capture.gd
+          test -s build/corridor-entry.png
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('build/corridor-entry.png') != '' }}
+        with:
+          name: DREAD-Corridor-Render
+          path: build/corridor-*.png
+          retention-days: 5

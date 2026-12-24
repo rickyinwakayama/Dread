@@ -53,8 +53,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.1.0"
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/android-sdk}}"
+          mkdir -p "$sdk"
+          manager=$(command -v sdkmanager || true)
+          if [ -z "$manager" ] && [ -d "$sdk/cmdline-tools" ]; then
+            manager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          fi
+          if [ -z "$manager" ]; then
+            curl -fL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/android-tools.zip
+            unzip -q /tmp/android-tools.zip -d /tmp/android-tools
+            mkdir -p "$sdk/cmdline-tools"
+            mv /tmp/android-tools/cmdline-tools "$sdk/cmdline-tools/latest"
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          "$manager" --sdk_root="$sdk" --install "platform-tools" "platforms;android-36" "build-tools;36.1.0"
           mkdir -p "$HOME/.android" "$HOME/.config/godot"
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
             keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -validity 10000
